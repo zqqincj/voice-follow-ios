@@ -214,7 +214,7 @@ final class PictureInPictureController: NSObject,
         guard formatResult == noErr,
               let formatDescription else { return }
 
-        let timing = CMSampleTimingInfo(
+        var timing = CMSampleTimingInfo(
             duration: CMTime(value: 1, timescale: 1),
             presentationTimeStamp: CMTime(
                 seconds: CACurrentMediaTime(),
