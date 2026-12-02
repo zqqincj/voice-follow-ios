@@ -21,3 +21,5 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "用于将您的朗读内容转换为文字，实现提词跟随。"
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "用于采集您的朗读声音，实现语音跟随。"
