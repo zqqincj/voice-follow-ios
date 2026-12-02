@@ -15,7 +15,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zqqincj.voicefollow
-        PRODUCT_NAME: 声随提词
+        PRODUCT_NAME: VoiceFollow
+        INFOPLIST_KEY_CFBundleDisplayName: 声随提词
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
