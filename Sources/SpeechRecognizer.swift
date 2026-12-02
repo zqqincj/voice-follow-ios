@@ -11,6 +11,7 @@ final class SpeechRecognizer: NSObject, ObservableObject {
     @Published var statusMessage = "等待开始"
 
     private let audioEngine = AVAudioEngine()
+
     private let speechRecognizer = SFSpeechRecognizer(
         locale: Locale(identifier: "zh-CN")
     )
@@ -18,26 +19,30 @@ final class SpeechRecognizer: NSObject, ObservableObject {
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var tapInstalled = false
+    private var isStopping = false
 
     func startRecording() {
         guard !isRecording else { return }
 
-        statusMessage = "正在申请语音识别权限"
+        statusMessage = "正在申请权限"
 
         SFSpeechRecognizer.requestAuthorization { [weak self] authorization in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self else { return }
 
                 guard authorization == .authorized else {
-                    self.statusMessage = "请在设置中允许语音识别"
+                    self.statusMessage = "语音识别权限未开启"
                     return
                 }
 
                 AVAudioSession.sharedInstance().requestRecordPermission {
-                    granted in
+                    [weak self] granted in
+
                     DispatchQueue.main.async {
+                        guard let self else { return }
+
                         guard granted else {
-                            self.statusMessage = "请允许麦克风权限"
+                            self.statusMessage = "麦克风权限未开启"
                             return
                         }
 
@@ -49,31 +54,49 @@ final class SpeechRecognizer: NSObject, ObservableObject {
     }
 
     private func beginRecognition() {
-        guard let speechRecognizer = speechRecognizer,
+        guard let speechRecognizer,
               speechRecognizer.isAvailable else {
-            statusMessage = "语音识别暂时不可用"
+            statusMessage = "语音识别服务暂时不可用"
             return
         }
 
+        stopAudioResources()
+
         do {
-            let audioSession = AVAudioSession.sharedInstance()
-            try audioSession.setCategory(
+            let session = AVAudioSession.sharedInstance()
+
+            try session.setCategory(
                 .record,
                 mode: .measurement,
                 options: [.duckOthers]
             )
-            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+
+            try session.setActive(true)
 
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.shouldReportPartialResults = true
+            request.taskHint = .dictation
+
             recognitionRequest = request
+            isStopping = false
 
             let inputNode = audioEngine.inputNode
             let format = inputNode.outputFormat(forBus: 0)
 
+            guard format.sampleRate > 0,
+                  format.channelCount > 0 else {
+                throw NSError(
+                    domain: "VoiceFollow",
+                    code: 1001,
+                    userInfo: [
+                        NSLocalizedDescriptionKey: "无法获取麦克风音频格式"
+                    ]
+                )
+            }
+
             inputNode.installTap(
                 onBus: 0,
-                bufferSize: 1024,
+                bufferSize: 2048,
                 format: format
             ) { buffer, _ in
                 request.append(buffer)
@@ -81,38 +104,59 @@ final class SpeechRecognizer: NSObject, ObservableObject {
 
             tapInstalled = true
 
+            // 先建立识别任务，再启动录音引擎
+            recognitionTask = speechRecognizer.recognitionTask(
+                with: request
+            ) { [weak self] result, error in
+
+                DispatchQueue.main.async {
+                    guard let self else { return }
+
+                    if let result {
+                        self.transcript =
+                            result.bestTranscription.formattedString
+
+                        self.statusMessage = result.isFinal
+                            ? "本段识别完成"
+                            : "正在聆听"
+                    }
+
+                    if let error, !self.isStopping {
+                        self.finishWithError(error)
+                    }
+                }
+            }
+
             audioEngine.prepare()
             try audioEngine.start()
 
             isRecording = true
             statusMessage = "正在聆听"
 
-            recognitionTask = speechRecognizer.recognitionTask(
-                with: request
-            ) { [weak self] result, error in
-
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-
-                    if let result = result {
-                        self.transcript =
-                            result.bestTranscription.formattedString
-                    }
-
-                    if error != nil {
-                        self.stopRecording()
-                        self.statusMessage = "识别已结束"
-                    }
-                }
-            }
-
         } catch {
-            stopRecording()
-            statusMessage = "启动失败：\(error.localizedDescription)"
+            stopAudioResources()
+            isRecording = false
+            statusMessage = "启动失败：" + error.localizedDescription
         }
     }
 
     func stopRecording() {
+        guard !isStopping else { return }
+
+        isStopping = true
+        stopAudioResources()
+
+        isRecording = false
+        statusMessage = "已停止"
+    }
+
+    private func finishWithError(_ error: Error) {
+        stopAudioResources()
+        isRecording = false
+        statusMessage = "识别出错：" + error.localizedDescription
+    }
+
+    private func stopAudioResources() {
         if audioEngine.isRunning {
             audioEngine.stop()
         }
@@ -122,19 +166,17 @@ final class SpeechRecognizer: NSObject, ObservableObject {
             tapInstalled = false
         }
 
+        audioEngine.reset()
+
         recognitionRequest?.endAudio()
         recognitionRequest = nil
 
         recognitionTask?.cancel()
         recognitionTask = nil
 
-        isRecording = false
-
         try? AVAudioSession.sharedInstance().setActive(
             false,
             options: .notifyOthersOnDeactivation
         )
-
-        statusMessage = "已停止"
     }
 }

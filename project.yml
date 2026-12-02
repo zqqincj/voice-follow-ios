@@ -12,6 +12,12 @@ targets:
     platform: iOS
     sources:
       - Sources
+
+    info:
+      properties:
+        UIBackgroundModes:
+          - audio
+
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zqqincj.voicefollow

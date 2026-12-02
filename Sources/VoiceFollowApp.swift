@@ -20,6 +20,7 @@ struct ContentView: View {
     @State private var lastScrolledLine = -1
 
     @StateObject private var speech = SpeechRecognizer()
+    @StateObject private var pip = PictureInPictureController()
 
     @FocusState private var editorFocused: Bool
 
@@ -53,9 +54,51 @@ struct ContentView: View {
         }.count
     }
 
+    // 获取当前阅读位置之后的提词内容
+    private func currentPromptText() -> String {
+        guard !displayText.isEmpty else { return "" }
+
+        let ignored = Set(
+            "，。！？、；：,.!?;:“”\"'‘’（）()【】[]—…·"
+        )
+
+        var position = 0
+
+        for index in displayText.indices {
+            let character = displayText[index]
+
+            if !character.isWhitespace && !ignored.contains(character) {
+                if position >= engine.cursor {
+                    return String(displayText[index...])
+                }
+
+                position += 1
+            }
+        }
+
+        return String(displayText.suffix(500))
+    }
+
     private func loadScript() {
         displayText = inputText
         engine.loadScript(inputText)
+
+        speech.transcript = ""
+        lastScrolledLine = -1
+        editorFocused = false
+
+        pip.updateText(currentPromptText())
+    }
+
+    private func clearAll() {
+        speech.stopRecording()
+        pip.stop()
+
+        inputText = ""
+        displayText = ""
+
+        engine.reset()
+
         speech.transcript = ""
         lastScrolledLine = -1
         editorFocused = false
@@ -65,6 +108,7 @@ struct ContentView: View {
         NavigationStack {
             VStack(spacing: 14) {
 
+                // 文案输入
                 VStack(alignment: .leading, spacing: 8) {
                     Text("输入提词文案")
                         .font(.headline)
@@ -83,15 +127,7 @@ struct ContentView: View {
                         }
                         .buttonStyle(.borderedProminent)
 
-                        Button {
-                            speech.stopRecording()
-                            inputText = ""
-                            displayText = ""
-                            engine.reset()
-                            speech.transcript = ""
-                            lastScrolledLine = -1
-                            editorFocused = false
-                        } label: {
+                        Button(action: clearAll) {
                             Label("清空", systemImage: "trash")
                                 .frame(maxWidth: .infinity)
                         }
@@ -101,6 +137,7 @@ struct ContentView: View {
 
                 Divider()
 
+                // 字号调整
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("提词字号")
@@ -112,6 +149,7 @@ struct ContentView: View {
                     Slider(value: $fontSize, in: 20...50, step: 1)
                 }
 
+                // 提词区域
                 HStack {
                     Text("提词区域")
                         .font(.headline)
@@ -121,6 +159,7 @@ struct ContentView: View {
                     Button("回到开头") {
                         engine.reset()
                         lastScrolledLine = -1
+                        pip.updateText(currentPromptText())
                     }
                 }
 
@@ -159,6 +198,7 @@ struct ContentView: View {
                     }
                     .background(Color.gray.opacity(0.06))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
+
                     .onChange(of: speech.transcript) { newTranscript in
                         guard !displayText.isEmpty else { return }
 
@@ -181,8 +221,15 @@ struct ContentView: View {
                                     )
                                 }
                             }
+
+                            pip.updateText(currentPromptText())
                         }
                     }
+
+                    .onChange(of: engine.cursor) { _ in
+                        pip.updateText(currentPromptText())
+                    }
+
                     .onChange(of: displayText) { _ in
                         proxy.scrollTo(0, anchor: .top)
                     }
@@ -191,6 +238,7 @@ struct ContentView: View {
 
                 Divider()
 
+                // 语音识别
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("语音识别")
@@ -211,7 +259,9 @@ struct ContentView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(speech.isRecording || displayText.isEmpty)
+                        .disabled(
+                            speech.isRecording || displayText.isEmpty
+                        )
 
                         Button {
                             speech.stopRecording()
@@ -227,7 +277,54 @@ struct ContentView: View {
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .lineLimit(2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(
+                            maxWidth: .infinity,
+                            alignment: .leading
+                        )
+                }
+
+                Divider()
+
+                // 原生画中画
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("悬浮提词")
+                            .font(.headline)
+
+                        Spacer()
+
+                        Text(pip.statusMessage)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+
+                    HStack {
+                        Button {
+                            pip.start(text: currentPromptText())
+                        } label: {
+                            Label(
+                                "开启悬浮窗",
+                                systemImage: "pip"
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(
+                            displayText.isEmpty || pip.isActive
+                        )
+
+                        Button {
+                            pip.stop()
+                        } label: {
+                            Label(
+                                "关闭悬浮窗",
+                                systemImage: "xmark"
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(!pip.isActive)
+                    }
                 }
             }
             .padding()
