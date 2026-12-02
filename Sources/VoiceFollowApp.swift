@@ -1,4 +1,3 @@
-
 import SwiftUI
 
 @main
@@ -52,6 +51,78 @@ struct ContentView: View {
         return text.lowercased().filter {
             !$0.isWhitespace && !ignored.contains($0)
         }.count
+    }
+
+    // 将全局识别光标换算为当前行的原始字符位置
+    private func rawIndex(
+        forNormalizedOffset offset: Int,
+        in text: String
+    ) -> String.Index {
+        let ignored = Set(
+            "，。！？、；：,.!?;:“”\"'‘’（）()【】[]—…·"
+        )
+
+        var count = 0
+
+        for index in text.indices {
+            let character = text[index]
+
+            if !character.isWhitespace && !ignored.contains(character) {
+                if count >= offset {
+                    return index
+                }
+
+                count += 1
+            }
+        }
+
+        return text.endIndex
+    }
+
+    // 已读文字逐字变灰，光标所在字符单独标记，未读文字保持正常
+    private func styledLine(
+        _ line: String,
+        at lineIndex: Int
+    ) -> AttributedString {
+        let precedingCount = scriptLines.prefix(lineIndex)
+            .reduce(0) { $0 + normalizedCount($1) }
+
+        let localCursor = max(
+            0,
+            min(
+                normalizedCount(line),
+                engine.cursor - precedingCount
+            )
+        )
+
+        let splitIndex = rawIndex(
+            forNormalizedOffset: localCursor,
+            in: line
+        )
+
+        var result = AttributedString()
+
+        var readText = AttributedString(String(line[..<splitIndex]))
+        readText.foregroundColor = .secondary
+        result.append(readText)
+
+        guard splitIndex < line.endIndex else {
+            return result
+        }
+
+        let currentEnd = line.index(after: splitIndex)
+
+        var currentText = AttributedString(
+            String(line[splitIndex..<currentEnd])
+        )
+        currentText.foregroundColor = .blue
+        result.append(currentText)
+
+        var upcomingText = AttributedString(String(line[currentEnd...]))
+        upcomingText.foregroundColor = .primary
+        result.append(upcomingText)
+
+        return result
     }
 
     // 获取当前阅读位置之后的提词内容
@@ -206,20 +277,15 @@ struct ContentView: View {
                                             id: \.offset
                                         ) { index, line in
 
-                                            Text(line.isEmpty ? " " : line)
+                                            Text(
+                                                line.isEmpty
+                                                ? AttributedString(" ")
+                                                : styledLine(line, at: index)
+                                            )
                                                 .font(
                                                     .system(size: fontSize)
                                                 )
                                                 .lineSpacing(12)
-                                                .foregroundColor(
-                                                    index < currentLineIndex
-                                                    ? .secondary
-                                                    : (
-                                                        index == currentLineIndex
-                                                        ? .blue
-                                                        : .primary
-                                                    )
-                                                )
                                                 .frame(
                                                     maxWidth: .infinity,
                                                     alignment: .leading
@@ -348,6 +414,15 @@ struct ContentView: View {
                                     .foregroundColor(.secondary)
                             }
 
+                            // 让画中画样本缓冲层实际处于屏幕视图层级中
+                            SampleBufferDisplayView(controller: pip)
+                                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                                .frame(maxWidth: .infinity)
+                                .background(Color.black)
+                                .clipShape(
+                                    RoundedRectangle(cornerRadius: 10)
+                                )
+
                             HStack {
                                 Button {
                                     editorFocused = false
@@ -405,5 +480,9 @@ struct ContentView: View {
                 }
             }
         }
+        .background(
+            Color(uiColor: .systemBackground)
+                .ignoresSafeArea()
+        )
     }
 }
