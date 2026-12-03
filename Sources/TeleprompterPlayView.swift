@@ -25,11 +25,71 @@ struct TeleprompterPlayView: View {
     @StateObject private var cameraVM = CameraViewModel()
     @State private var recordingSeconds: Int = 0
     @State private var timerCancellable: Timer?
+    @State private var countdownTimer: Timer?
 
     @StateObject private var pip = PictureInPictureController()
+    @StateObject private var speech = SpeechRecognizer()
+
     @State private var engine = TeleprompterEngine()
 
-    // MARK: - 主界面
+    // MARK: - 主界面与语音定位映射
+
+    private struct ScriptSegment {
+        let text: String
+        let startIndex: Int
+        let endIndex: Int
+    }
+
+    private var scriptSegments: [ScriptSegment] {
+        let content = script.content
+        var segments: [ScriptSegment] = []
+        var currentIndex = content.startIndex
+        let maxChunkLength = 40
+
+        while currentIndex < content.endIndex {
+            let distance = content.distance(from: currentIndex, to: content.endIndex)
+            let chunkLength = min(distance, maxChunkLength)
+            let endIndex = content.index(currentIndex, offsetBy: chunkLength)
+
+            // 尽量在换行符处断开
+            var actualEndIndex = endIndex
+            if actualEndIndex < content.endIndex {
+                if let newlineRange = content.range(of: "\n", options: [], range: currentIndex..<actualEndIndex) {
+                    actualEndIndex = content.index(after: newlineRange.lowerBound)
+                }
+            }
+
+            let subString = String(content[currentIndex..<actualEndIndex])
+            let startOffset = content.distance(from: content.startIndex, to: currentIndex)
+            let endOffset = content.distance(from: content.startIndex, to: actualEndIndex)
+
+            segments.append(ScriptSegment(text: subString, startIndex: startOffset, endIndex: endOffset))
+            currentIndex = actualEndIndex
+        }
+
+        return segments.isEmpty ? [ScriptSegment(text: content, startIndex: 0, endIndex: content.count)] : segments
+    }
+
+    private func mappedCharacterIndex(for normalizedCursor: Int) -> Int {
+        let content = script.content
+        let ignoredCharacters = "，。！？、；：,.!?;:“”\"'‘’（）()【】[]—…·"
+        var mapping: [Int] = []
+        for (idx, char) in content.enumerated() {
+            let lowercasedStr = String(char).lowercased()
+            for subChar in lowercasedStr {
+                let isIgnored = ignoredCharacters.contains(subChar) ||
+                                subChar.isWhitespace ||
+                                subChar.isNewline
+                if !isIgnored {
+                    mapping.append(idx)
+                }
+            }
+        }
+        guard normalizedCursor >= 0, normalizedCursor < mapping.count else {
+            return content.count
+        }
+        return mapping[normalizedCursor]
+    }
 
     var body: some View {
         ZStack {
@@ -46,7 +106,139 @@ struct TeleprompterPlayView: View {
                         .foregroundColor(.gray)
                 }
             } else if isPlaying {
-                Text("播放中...")
+                ZStack {
+                    selectedBgColor.ignoresSafeArea()
+
+                    if mode == .recording {
+                        CameraPreviewView(cameraVM: cameraVM)
+                            .ignoresSafeArea()
+                            .onAppear {
+                                cameraVM.setupCamera()
+                                let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("recording_\(UUID().uuidString).mov")
+                                cameraVM.startRecording(to: tempURL)
+                            }
+                            .onDisappear {
+                                cameraVM.stopRecording()
+                                cameraVM.stopCamera()
+                            }
+                    }
+
+                    VStack(spacing: 0) {
+                        HStack {
+                            Button(action: { stopPlayback() }) {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 28))
+                                    .foregroundColor(.white.opacity(0.8))
+                            }
+                            Spacer()
+                            if mode == .recording {
+                                HStack(spacing: 6) {
+                                    Circle().fill(Color.red).frame(width: 10, height: 10)
+                                    Text(timeFormatted(recordingSeconds))
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundColor(.white)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Color.black.opacity(0.6))
+                                .cornerRadius(15)
+                            }
+                            Spacer()
+                            Button(action: {
+                                isPausedByTap.toggle()
+                                if isPausedByTap {
+                                    speech.stopRecording()
+                                } else {
+                                    speech.startRecording()
+                                }
+                            }) {
+                                Image(systemName: isPausedByTap ? "play.circle.fill" : "pause.circle.fill")
+                                    .font(.system(size: 28))
+                                    .foregroundColor(.white.opacity(0.8))
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 50)
+
+                        Spacer()
+
+                        ZStack {
+                            Rectangle().fill(Color.red).frame(height: 2).zIndex(10)
+                            ScrollViewReader { proxy in
+                                ScrollView {
+                                    VStack(alignment: .leading, spacing: 16) {
+                                        Color.clear.frame(height: 150)
+                                        ForEach(Array(scriptSegments.enumerated()), id: \.offset) { index, segment in
+                                            Text(segment.text)
+                                                .font(.system(size: CGFloat(fontSize), weight: .medium))
+                                                .foregroundColor(selectedFontColor)
+                                                .lineSpacing(16)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .padding(.horizontal, 24)
+                                                .id("segment_\(index)")
+                                        }
+                                        Color.clear.frame(height: 300)
+                                    }
+                                }
+                                .onChange(of: speech.transcript) { newTranscript in
+                                    guard !isPausedByTap else { return }
+                                    if engine.locate(transcript: newTranscript) {
+                                        let targetCursor = max(0, engine.cursor - 1)
+                                        let charIdx = mappedCharacterIndex(for: targetCursor)
+                                        let targetSegmentIndex = scriptSegments.firstIndex { segment in
+                                            charIdx >= segment.startIndex && charIdx < segment.endIndex
+                                        } ?? (scriptSegments.count > 0 ? scriptSegments.count - 1 : 0)
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            proxy.scrollTo("segment_\(targetSegmentIndex)", anchor: .top)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .frame(maxHeight: .infinity)
+
+                        if mode == .floating {
+                            Button(action: { pip.start(text: script.content) }) {
+                                Text("开启桌面悬浮画中画")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 8)
+                                    .background(Color.blue)
+                                    .foregroundColor(.white)
+                                    .cornerRadius(8)
+                            }
+                            .padding(.bottom, 10)
+                        }
+
+                        HStack(spacing: 20) {
+                            Button(action: { fontSize = max(20, fontSize - 2) }) { Text("字号 -").foregroundColor(.white) }
+                            Button(action: { fontSize = min(60, fontSize + 2) }) { Text("字号 +").foregroundColor(.white) }
+                            Spacer()
+                            Button(action: stopPlayback) {
+                                Text("结束并保存")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 8)
+                                    .background(Color.blue)
+                                    .foregroundColor(.white)
+                                    .cornerRadius(8)
+                            }
+                        }
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 40)
+                    }
+                }
+                .onAppear {
+                    speech.startRecording()
+                    if mode == .floating {
+                        pip.start(text: script.content)
+                    }
+                }
+                .onDisappear {
+                    speech.stopRecording()
+                    pip.stop()
+                    stopCountdown()
+                }
             } else {
                 setupPanelView
             }
@@ -55,6 +247,11 @@ struct TeleprompterPlayView: View {
         .onAppear {
             engine.loadScript(script.content)
             countdownRemaining = countdown
+        }
+        .onDisappear {
+            stopCountdown()
+            speech.stopRecording()
+            pip.stop()
         }
     }
 
@@ -216,7 +413,24 @@ struct TeleprompterPlayView: View {
                     .cornerRadius(12)
                     .padding(.horizontal, 16)
                 }
-                .padding(.bottom, 100)
+            }
+
+            // 开始按钮
+            VStack {
+                Spacer()
+                Button(action: {
+                    startAction()
+                }) {
+                    Text(mode == .recording ? "开始录制" : "开始提词")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .background(Color.blue)
+                        .cornerRadius(12)
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 20)
             }
         }
     }
@@ -309,6 +523,61 @@ struct TeleprompterPlayView: View {
             )
         }
     }
+    private func timeFormatted(_ totalSeconds: Int) -> String {
+        let minutes = totalSeconds / 60
+        let seconds = totalSeconds % 60
+        return String(format: "%02d:%02d", minutes, seconds)
+    }
+
+    private func startAction() {
+        if countdown > 0 {
+            countdownRemaining = countdown
+            isCountingDown = true
+            startCountdown()
+        } else {
+            isPlaying = true
+        }
+    }
+
+    private func startCountdown() {
+        stopCountdown()
+        countdownTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [self] _ in
+            if countdownRemaining > 1 {
+                countdownRemaining -= 1
+            } else {
+                stopCountdown()
+                isCountingDown = false
+                isPlaying = true
+            }
+        }
+    }
+
+    private func stopCountdown() {
+        countdownTimer?.invalidate()
+        countdownTimer = nil
+    }
+
+    private func stopPlayback() {
+        isPlaying = false
+        isCountingDown = false
+        timerCancellable?.invalidate()
+        if mode == .recording {
+            cameraVM.stopRecording()
+            cameraVM.stopCamera()
+            if let url = cameraVM.recordedVideoURL {
+                PHPhotoLibrary.shared().performChanges({
+                    PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+                }, completionHandler: { success, error in
+                    print("Video saved to photos: \(success), error: \(String(describing: error))")
+                })
+            }
+        }
+        if mode == .floating {
+            pip.stop()
+        }
+        dismiss()
+    }
+
 }
 
 // MARK: - 提词模式

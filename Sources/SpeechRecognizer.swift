@@ -20,15 +20,20 @@ final class SpeechRecognizer: NSObject, ObservableObject {
     private var recognitionTask: SFSpeechRecognitionTask?
     private var tapInstalled = false
     private var isStopping = false
+    private var startGenerationID = 0
 
     func startRecording() {
         guard !isRecording else { return }
+
+        startGenerationID += 1
+        let currentGeneration = startGenerationID
 
         statusMessage = "正在申请权限"
 
         SFSpeechRecognizer.requestAuthorization { [weak self] authorization in
             DispatchQueue.main.async {
                 guard let self else { return }
+                guard self.startGenerationID == currentGeneration else { return }
 
                 guard authorization == .authorized else {
                     self.statusMessage = "语音识别权限未开启"
@@ -40,20 +45,26 @@ final class SpeechRecognizer: NSObject, ObservableObject {
 
                     DispatchQueue.main.async {
                         guard let self else { return }
+                        guard self.startGenerationID == currentGeneration else { return }
 
                         guard granted else {
                             self.statusMessage = "麦克风权限未开启"
                             return
                         }
 
-                        self.beginRecognition()
+                        self.beginRecognition(generation: currentGeneration)
                     }
                 }
             }
         }
     }
 
-    private func beginRecognition() {
+    private func beginRecognition(generation: Int) {
+        guard startGenerationID == generation else { return }
+        guard !isRecording else { return }
+
+        isStopping = false
+
         guard let speechRecognizer,
               speechRecognizer.isAvailable else {
             statusMessage = "语音识别服务暂时不可用"
@@ -73,12 +84,16 @@ final class SpeechRecognizer: NSObject, ObservableObject {
 
             try session.setActive(true)
 
+            guard startGenerationID == generation else {
+                try? session.setActive(false, options: .notifyOthersOnDeactivation)
+                return
+            }
+
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.shouldReportPartialResults = true
             request.taskHint = .dictation
 
             recognitionRequest = request
-            isStopping = false
 
             let inputNode = audioEngine.inputNode
             let format = inputNode.outputFormat(forBus: 0)
@@ -111,6 +126,7 @@ final class SpeechRecognizer: NSObject, ObservableObject {
 
                 DispatchQueue.main.async {
                     guard let self else { return }
+                    guard self.startGenerationID == generation else { return }
 
                     if let result {
                         self.transcript =
@@ -130,6 +146,11 @@ final class SpeechRecognizer: NSObject, ObservableObject {
             audioEngine.prepare()
             try audioEngine.start()
 
+            guard startGenerationID == generation else {
+                stopAudioResources()
+                return
+            }
+
             isRecording = true
             statusMessage = "正在聆听"
 
@@ -141,6 +162,7 @@ final class SpeechRecognizer: NSObject, ObservableObject {
     }
 
     func stopRecording() {
+        startGenerationID += 1
         guard !isStopping else { return }
 
         isStopping = true
