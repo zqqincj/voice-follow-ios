@@ -1,3 +1,4 @@
+
 import SwiftUI
 import Photos
 
@@ -28,14 +29,18 @@ struct TeleprompterPlayView: View {
     @StateObject private var pip = PictureInPictureController()
     @State private var engine = TeleprompterEngine()
 
+    // MARK: - 主界面
+
     var body: some View {
         ZStack {
             if isCountingDown {
                 Color.black.ignoresSafeArea()
+
                 VStack(spacing: 20) {
                     Text("\(countdownRemaining)")
                         .font(.system(size: 100, weight: .bold))
                         .foregroundColor(.white)
+
                     Text("准备开始...")
                         .font(.title2)
                         .foregroundColor(.gray)
@@ -43,29 +48,47 @@ struct TeleprompterPlayView: View {
             } else if isPlaying {
                 Text("播放中...")
             } else {
-                Text("设置面板...")
+                setupPanelView
             }
+        }
+        .navigationBarHidden(isPlaying || isCountingDown)
+        .onAppear {
+            engine.loadScript(script.content)
+            countdownRemaining = countdown
+        }
+    }
+
+    // MARK: - 设置面板
+
     private var setupPanelView: some View {
         VStack(spacing: 0) {
             HStack {
-                Button(action: { dismiss() }) {
+                Button(action: {
+                    dismiss()
+                }) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundColor(.primary)
                 }
+
                 Spacer()
+
                 Text(modeTitle)
                     .font(.system(size: 18, weight: .bold))
+
                 Spacer()
+
                 Button("教程") {}
-                .font(.system(size: 15))
-                .foregroundColor(.secondary)
+                    .font(.system(size: 15))
+                    .foregroundColor(.secondary)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 16) {
+
+                    // 文稿预览区域
                     ZStack {
                         selectedBgColor
                             .cornerRadius(12)
@@ -76,7 +99,10 @@ struct TeleprompterPlayView: View {
                                 .foregroundColor(selectedFontColor)
                                 .lineSpacing(8)
                                 .padding(16)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(
+                                    maxWidth: .infinity,
+                                    alignment: .leading
+                                )
                         }
 
                         Rectangle()
@@ -88,29 +114,95 @@ struct TeleprompterPlayView: View {
                     .cornerRadius(12)
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
-                            .stroke(Color.gray.opacity(0.3), lineWidth: 1)
+                            .stroke(
+                                Color.gray.opacity(0.3),
+                                lineWidth: 1
+                            )
                     )
                     .padding(.horizontal, 16)
 
+                    // 参数设置区域
                     VStack(alignment: .leading, spacing: 18) {
-                        colorPickerRow(title: "字体颜色", colors: [.black, .gray, .white, .red, .pink, .orange, .yellow], selectedColor: $selectedFontColor)
-                        colorPickerRow(title: "背景颜色", colors: [.black, .gray, .white, .red, .pink, .orange, .yellow], selectedColor: $selectedBgColor)
-                        sliderRow(title: "字体大小", value: $fontSize, range: 20...50, step: 1, displayValue: "\(Int(fontSize))")
-                        sliderRow(title: "播放速度", value: $speed, range: 1...50, step: 1, displayValue: "\(Int(speed))")
-                        sliderRow(title: "倒计时", value: Binding(get: { Double(countdown) }, set: { countdown = Int($0) }), range: 0...10, step: 1, displayValue: "\(countdown)")
 
+                        colorPickerRow(
+                            title: "字体颜色",
+                            colors: [
+                                .black, .gray, .white,
+                                .red, .pink, .orange, .yellow
+                            ],
+                            selectedColor: $selectedFontColor
+                        )
+
+                        colorPickerRow(
+                            title: "背景颜色",
+                            colors: [
+                                .black, .gray, .white,
+                                .red, .pink, .orange, .yellow
+                            ],
+                            selectedColor: $selectedBgColor
+                        )
+
+                        sliderRow(
+                            title: "字体大小",
+                            value: $fontSize,
+                            range: 20...50,
+                            step: 1,
+                            displayValue: "\(Int(fontSize))"
+                        )
+
+                        sliderRow(
+                            title: "播放速度",
+                            value: $speed,
+                            range: 1...50,
+                            step: 1,
+                            displayValue: "\(Int(speed))"
+                        )
+
+                        sliderRow(
+                            title: "倒计时",
+                            value: Binding(
+                                get: { Double(countdown) },
+                                set: { countdown = Int($0) }
+                            ),
+                            range: 0...10,
+                            step: 1,
+                            displayValue: "\(countdown)"
+                        )
+
+                        // 悬浮窗形状
                         if mode == .floating {
                             HStack {
-                                Text("悬浮窗形状").font(.system(size: 15))
+                                Text("悬浮窗形状")
+                                    .font(.system(size: 15))
+
                                 Spacer()
-                                ForEach(["16:9 横", "1:1", "9:16 竖"], id: \.self) { shape in
-                                    Button(action: { pipShape = shape }) {
+
+                                ForEach(
+                                    ["16:9 横", "1:1", "9:16 竖"],
+                                    id: \.self
+                                ) { shape in
+                                    Button(action: {
+                                        pipShape = shape
+                                    }) {
                                         Text(shape)
-                                            .font(.system(size: 13, weight: .medium))
+                                            .font(
+                                                .system(
+                                                    size: 13,
+                                                    weight: .medium
+                                                )
+                                            )
                                             .padding(.horizontal, 12)
                                             .padding(.vertical, 6)
-                                            .background(pipShape == shape ? Color.blue : Color.gray.opacity(0.12))
-                                            .foregroundColor(pipShape == shape ? .white : .primary)
+                                            .background(
+                                                pipShape == shape
+                                                    ? Color.blue
+                                                    : Color.gray.opacity(0.12)
+                                            )
+                                            .foregroundColor(
+                                                pipShape == shape
+                                                    ? .white
+                                                    : .primary
+                                            )
                                             .cornerRadius(6)
                                     }
                                 }
@@ -118,41 +210,9 @@ struct TeleprompterPlayView: View {
                         }
                     }
                     .padding(16)
-                    .background(Color(uiColor: .secondarySystemBackground))
-    private func colorPickerRow(title: String, colors: [Color], selectedColor: Binding<Color>) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.system(size: 15))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(0..<colors.count, id: \.self) { idx in
-                        let color = colors[idx]
-                        Circle()
-                            .fill(color)
-                            .frame(width: 28, height: 28)
-                            .overlay(Circle().stroke(Color.blue, lineWidth: selectedColor.wrappedValue == color ? 2 : 0))
-                            .onTapGesture { selectedColor.wrappedValue = color }
-                    }
-                }
-            }
-        }
-    }
-
-    private func sliderRow(title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double, displayValue: String) -> some View {
-        HStack {
-            Text(title).font(.system(size: 15)).frame(width: 80, alignment: .leading)
-            Slider(value: value, in: range, step: step)
-            Text(displayValue).font(.system(size: 15, weight: .medium)).foregroundColor(.secondary).frame(width: 30, alignment: .trailing)
-        }
-    }
-
-    private var modeTitle: String {
-        switch mode {
-        case .recording: return "录制提词"
-        case .board: return "提词板模式"
-        case .floating: return "悬浮提词"
-        }
-    }
-
+                    .background(
+                        Color(uiColor: .secondarySystemBackground)
+                    )
                     .cornerRadius(12)
                     .padding(.horizontal, 16)
                 }
@@ -161,14 +221,97 @@ struct TeleprompterPlayView: View {
         }
     }
 
+    // MARK: - 模式标题
+
+    private var modeTitle: String {
+        switch mode {
+        case .recording:
+            return "录制提词"
+
+        case .board:
+            return "提词板"
+
+        case .floating:
+            return "悬浮提词"
         }
-        .navigationBarHidden(isPlaying || isCountingDown)
-        .onAppear {
-            engine.loadScript(script.content)
-            countdownRemaining = countdown
+    }
+
+    // MARK: - 颜色选择器
+
+    private func colorPickerRow(
+        title: String,
+        colors: [Color],
+        selectedColor: Binding<Color>
+    ) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 15))
+
+            Spacer()
+
+            ForEach(colors.indices, id: \.self) { index in
+                let color = colors[index]
+
+                Button(action: {
+                    selectedColor.wrappedValue = color
+                }) {
+                    Circle()
+                        .fill(color)
+                        .frame(width: 25, height: 25)
+                        .overlay(
+                            Circle()
+                                .stroke(
+                                    Color.gray.opacity(0.5),
+                                    lineWidth: 1
+                                )
+                        )
+                        .overlay(
+                            Circle()
+                                .stroke(
+                                    selectedColor.wrappedValue == color
+                                        ? Color.blue
+                                        : Color.clear,
+                                    lineWidth: 3
+                                )
+                                .padding(-3)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - 滑动设置条
+
+    private func sliderRow(
+        title: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double,
+        displayValue: String
+    ) -> some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 15))
+
+                Spacer()
+
+                Text(displayValue)
+                    .font(.system(size: 14))
+                    .foregroundColor(.secondary)
+            }
+
+            Slider(
+                value: value,
+                in: range,
+                step: step
+            )
         }
     }
 }
+
+// MARK: - 提词模式
 
 enum TeleprompterMode {
     case recording
