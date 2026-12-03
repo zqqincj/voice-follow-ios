@@ -31,7 +31,10 @@ final class PictureInPictureController: NSObject,
     // MARK: - 启动画中画
 
     func start(text: String) {
-        guard AVPictureInPictureController.isPictureInPictureSupported() else {
+        let supported = AVPictureInPictureController.isPictureInPictureSupported()
+        print("[PiP_Diag] start(text:) called. supported=\(supported), textCount=\(text.count)")
+
+        guard supported else {
             statusMessage = "当前设备或系统不支持画中画"
             return
         }
@@ -41,6 +44,8 @@ final class PictureInPictureController: NSObject,
 
         currentText = text.isEmpty ? "请先载入提词文案" : text
         prepareController()
+
+        print("[PiP_Diag] controller created? \(pipController != nil), displayLayer status=\(displayLayer.status.rawValue), error=\(String(describing: displayLayer.error)), isReady=\(displayLayer.isReadyForMoreMediaData)")
 
         guard pipController != nil else {
             statusMessage = "画中画初始化失败"
@@ -63,17 +68,22 @@ final class PictureInPictureController: NSObject,
         guard requestID == startRequestID else { return }
 
         guard let pipController else {
+            print("[PiP_Diag] waitUntilPossible: pipController is nil")
             statusMessage = "画中画控制器未初始化"
             stopTimer()
             return
         }
 
+        print("[PiP_Diag] waitUntilPossible: attempts=\(attemptsRemaining), possible=\(pipController.isPictureInPicturePossible), active=\(pipController.isPictureInPictureActive), status=\(displayLayer.status.rawValue), error=\(String(describing: displayLayer.error))")
+
         if pipController.isPictureInPicturePossible {
+            print("[PiP_Diag] waitUntilPossible: isPictureInPicturePossible is TRUE. Calling startPictureInPicture()")
             pipController.startPictureInPicture()
             return
         }
 
         guard attemptsRemaining > 0 else {
+            print("[PiP_Diag] waitUntilPossible: TIMEOUT. attemptsRemaining == 0")
             statusMessage = "画中画仍未就绪，请检查系统画中画设置"
             stopTimer()
             return
@@ -119,7 +129,10 @@ final class PictureInPictureController: NSObject,
 
     private func enqueueFrame() {
         guard !currentText.isEmpty else { return }
-        guard displayLayer.isReadyForMoreMediaData else { return }
+        guard displayLayer.isReadyForMoreMediaData else {
+            print("[PiP_Diag] enqueueFrame: displayLayer.isReadyForMoreMediaData is FALSE, skipped.")
+            return
+        }
 
         let width = 1280
         let height = 720
@@ -175,7 +188,10 @@ final class PictureInPictureController: NSObject,
         )
 
         guard result == kCVReturnSuccess,
-              let pixelBuffer else { return }
+              let pixelBuffer else {
+            print("[PiP_Diag] enqueueFrame: CVPixelBufferCreate FAILED.")
+            return
+        }
 
         CVPixelBufferLockBaseAddress(pixelBuffer, [])
 
@@ -234,9 +250,13 @@ final class PictureInPictureController: NSObject,
         )
 
         guard sampleResult == noErr,
-              let sampleBuffer else { return }
+              let sampleBuffer else {
+            print("[PiP_Diag] enqueueFrame: CMSampleBufferCreateReadyWithImageBuffer FAILED.")
+            return
+        }
 
         displayLayer.enqueue(sampleBuffer)
+        print("[PiP_Diag] enqueueFrame: successfully enqueued sampleBuffer to displayLayer.")
     }
 
     // MARK: - 定时刷新画面
@@ -321,6 +341,7 @@ final class PictureInPictureController: NSObject,
     ) {
         isActive = true
         statusMessage = "画中画运行中"
+        print("[PiP_Diag] PiP did start successfully.")
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(
@@ -329,6 +350,7 @@ final class PictureInPictureController: NSObject,
         isActive = false
         stopTimer()
         statusMessage = "画中画已关闭"
+        print("[PiP_Diag] PiP did stop.")
     }
 
     func pictureInPictureController(
@@ -338,6 +360,7 @@ final class PictureInPictureController: NSObject,
         isActive = false
         stopTimer()
         statusMessage = "启动失败：" + error.localizedDescription
+        print("[PiP_Diag] PiP FAILED to start with error: \(error)")
     }
 }
 
@@ -376,5 +399,6 @@ final class SampleBufferHostView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         sampleDisplayLayer.frame = bounds
+        print("[PiP_Diag] SampleBufferHostView layoutSubviews: bounds=\(bounds), window=\(String(describing: window)), layerFrame=\(sampleDisplayLayer.frame), superlayerMatch=\(sampleDisplayLayer.superlayer === layer)")
     }
 }
